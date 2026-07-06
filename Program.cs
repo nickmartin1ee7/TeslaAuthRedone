@@ -161,7 +161,7 @@ try
         var timestamp = DateTime.Now.ToString("yyyyMMdd-HHmmss");
         var path = $"{prefix}-{timestamp}.json";
 
-        var payload = new { tokens.AccessToken, tokens.RefreshToken, ExpiresIn = tokens.ExpiresIn };
+        var payload = new { tokens.AccessToken, tokens.RefreshToken, ExpiresIn = tokens.ExpiresIn.ToString() };
         var json = JsonSerializer.Serialize(payload, new JsonSerializerOptions { WriteIndented = true });
         File.WriteAllText(path, json);
         AnsiConsole.MarkupLineInterpolated($"[green]Saved to {path}[/]");
