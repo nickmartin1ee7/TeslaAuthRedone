@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
 using System.Text.Json;
+using System.Web;
 using Spectre.Console;
 using TeslaAuthRedone.Auth;
 
@@ -85,8 +86,16 @@ try
     shutdownServer = callbackServer;
     var serverTask = callbackServer.StartAsync();
 
-    AnsiConsole.MarkupLine("[yellow]Opening browser for Tesla authorization...[/]");
-    OpenBrowser(authorizeUrl);
+    if (AnsiConsole.Confirm("Open browser for Tesla authorization?"))
+    {
+        AnsiConsole.MarkupLine("[yellow]Opening browser...[/]");
+        OpenBrowser(authorizeUrl);
+    }
+    else
+    {
+        AnsiConsole.MarkupLine("[yellow]Open this URL manually:[/]");
+        AnsiConsole.WriteLine(authorizeUrl);
+    }
 
     var callback = await AnsiConsole.Status()
         .Spinner(Spinner.Known.Dots)
@@ -97,8 +106,29 @@ try
 
     if (callback.IsError)
     {
-        AnsiConsole.MarkupLineInterpolated($"[red]Authorization failed: {callback.ErrorMessage}[/]");
-        return 1;
+        if (callback.ErrorMessage?.Contains("timed out") == true)
+        {
+            AnsiConsole.MarkupLine("[yellow]Callback server timed out.[/]");
+            AnsiConsole.MarkupLine("[yellow]Paste the authorization code from the URL manually:[/]");
+
+            var code = AnsiConsole.Prompt(
+                new TextPrompt<string>("Authorization code:")
+                    .PromptStyle(new Style(Color.Yellow)));
+
+            var query = System.Web.HttpUtility.ParseQueryString(code);
+            callback = new CallbackResult
+            {
+                Code = query["code"] ?? code,
+                State = query["state"] ?? state,
+                Issuer = "",
+                IsError = false
+            };
+        }
+        else
+        {
+            AnsiConsole.MarkupLineInterpolated($"[red]Authorization failed: {callback.ErrorMessage}[/]");
+            return 1;
+        }
     }
 
     if (callback.State != state)
@@ -113,10 +143,17 @@ try
         config.ClientId, config.ClientSecret, callback.Code,
         verifier, redirectUri, config.Audience, callback.Issuer);
 
-    AnsiConsole.WriteLine();
     tokens.Display();
     AnsiConsole.WriteLine();
-    AnsiConsole.MarkupLine("[grey]Copy these tokens into your TeslaMate sign-in form.[/]");
+
+    if (!string.IsNullOrEmpty(config.Audience))
+    {
+        AnsiConsole.MarkupLine("[grey]Tokens are ready for TeslaMate sign-in.[/]");
+    }
+    else
+    {
+        AnsiConsole.MarkupLine("[grey]Copy these tokens into your TeslaMate sign-in form.[/]");
+    }
 
     return 0;
 }
@@ -162,14 +199,27 @@ static AppConfig LoadConfig(string path)
     config.Scopes = EnvOrConfig("TESLA_SCOPES", config.Scopes);
 
     if (string.IsNullOrEmpty(config.ClientId))
-        throw new InvalidOperationException(
-            "ClientId is required. Set in appsettings.json or env TESLA_CLIENT_ID.");
+    {
+        config.ClientId = AnsiConsole.Prompt(
+            new TextPrompt<string>("Enter [green]Client ID[/]:")
+                .PromptStyle(new Style(Color.Green)));
+    }
+
     if (string.IsNullOrEmpty(config.ClientSecret))
-        throw new InvalidOperationException(
-            "ClientSecret is required. Set in appsettings.json or env TESLA_CLIENT_SECRET.");
+    {
+        config.ClientSecret = AnsiConsole.Prompt(
+            new TextPrompt<string>("Enter [green]Client Secret[/]:")
+                .Secret()
+                .PromptStyle(new Style(Color.Green)));
+    }
+
     if (string.IsNullOrEmpty(config.Audience))
-        throw new InvalidOperationException(
-            "Audience is required. Set in appsettings.json or env TESLA_AUDIENCE.");
+    {
+        config.Audience = AnsiConsole.Prompt(
+            new TextPrompt<string>("Enter [green]Audience[/]:")
+                .DefaultValue("https://fleet-api.prd.na.vn.cloud.tesla.com")
+                .PromptStyle(new Style(Color.Green)));
+    }
 
     return config;
 }
