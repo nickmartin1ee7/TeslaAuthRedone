@@ -59,7 +59,7 @@ try
         AnsiConsole.MarkupLineInterpolated($"[dim]Debug: scopes={config.Scopes}[/]");
     }
 
-    AnsiConsole.Write(new FigletText("Tesla\nAuth").Centered().Color(Color.Blue));
+    AnsiConsole.Write(new FigletText("TeslaAuthRedone").Centered().Color(Color.Blue));
     AnsiConsole.Write(new Rule().Centered());
     AnsiConsole.MarkupLine("[grey]Securely generate Tesla Fleet API tokens[/]");
     AnsiConsole.WriteLine();
@@ -151,13 +151,20 @@ try
     tokens.Display();
     AnsiConsole.WriteLine();
 
-    if (!string.IsNullOrEmpty(config.Audience))
+    if (AnsiConsole.Confirm("Save tokens to file?"))
     {
-        AnsiConsole.MarkupLine("[grey]Tokens are ready for TeslaMate sign-in.[/]");
-    }
-    else
-    {
-        AnsiConsole.MarkupLine("[grey]Copy these tokens into your TeslaMate sign-in form.[/]");
+        var prefix = AnsiConsole.Prompt(
+            new TextPrompt<string>("File prefix:")
+                .DefaultValue("tesla-tokens")
+                .PromptStyle(new Style(Color.Green)));
+
+        var timestamp = DateTime.Now.ToString("yyyyMMdd-HHmmss");
+        var path = $"{prefix}-{timestamp}.json";
+
+        var payload = new { tokens.AccessToken, tokens.RefreshToken, ExpiresIn = tokens.ExpiresIn };
+        var json = JsonSerializer.Serialize(payload, new JsonSerializerOptions { WriteIndented = true });
+        File.WriteAllText(path, json);
+        AnsiConsole.MarkupLineInterpolated($"[green]Saved to {path}[/]");
     }
 
     return 0;
@@ -254,7 +261,7 @@ internal record AppConfig
     public string ClientId { get; set; } = "";
     public string ClientSecret { get; set; } = "";
     public string Audience { get; set; } = "";
-    public string RedirectUri { get; set; } = "http://127.0.0.1:{port}/callback";
+    public string RedirectUri { get; set; } = "http://localhost:{port}/callback";
     public string Scopes { get; set; } =
         "openid offline_access vehicle_device_data vehicle_location vehicle_cmds vehicle_charging_cmds";
 }

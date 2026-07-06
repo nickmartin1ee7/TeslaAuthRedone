@@ -24,7 +24,7 @@ public class CallbackServer : IDisposable
     public CallbackServer(int port)
     {
         _port = port;
-        _listener.Prefixes.Add($"http://127.0.0.1:{_port}/");
+        _listener.Prefixes.Add($"http://localhost:{_port}/");
         _listener.Prefixes.Add($"http://localhost:{_port}/");
     }
 
