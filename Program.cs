@@ -1,6 +1,4 @@
 using System.Diagnostics;
-using System.Net;
-using System.Net.Sockets;
 using System.Text.Json;
 using System.Web;
 using Spectre.Console;
@@ -66,11 +64,8 @@ try
     AnsiConsole.MarkupLine("[grey]Securely generate Tesla Fleet API tokens[/]");
     AnsiConsole.WriteLine();
 
-    var port = FindAvailablePort();
+    var port = 40000;
     var redirectUri = config.RedirectUri.Replace("{port}", port.ToString());
-
-    if (debug)
-        AnsiConsole.MarkupLineInterpolated($"[dim]Debug: using port {port}, redirect URI {redirectUri}[/]");
 
     var verifier = Pkce.GenerateCodeVerifier();
     var challenge = Pkce.ComputeCodeChallenge(verifier);
@@ -80,22 +75,31 @@ try
     var authorizeUrl = oauthClient.BuildAuthorizeUrl(
         config.ClientId, redirectUri, challenge, state, config.Scopes, config.Audience);
 
-    if (debug)
-        AnsiConsole.MarkupLineInterpolated($"[dim]Debug: authorize URL: {authorizeUrl}[/]");
-
     using var callbackServer = new CallbackServer(port);
     shutdownServer = callbackServer;
     var serverTask = callbackServer.StartAsync();
 
+    AnsiConsole.WriteLine();
+    AnsiConsole.MarkupLine("[bold]Authorization request:[/]");
+    AnsiConsole.MarkupLineInterpolated($"  [blue]client_id[/]              {config.ClientId}");
+    AnsiConsole.MarkupLineInterpolated($"  [blue]redirect_uri[/]           {redirectUri}");
+    AnsiConsole.MarkupLineInterpolated($"  [blue]response_type[/]          code");
+    AnsiConsole.MarkupLineInterpolated($"  [blue]code_challenge_method[/]  S256");
+    AnsiConsole.MarkupLineInterpolated($"  [blue]code_challenge[/]         {challenge[..30]}...");
+    AnsiConsole.MarkupLineInterpolated($"  [blue]scope[/]                 {config.Scopes}");
+    AnsiConsole.MarkupLineInterpolated($"  [blue]state[/]                 {state}");
+    if (!string.IsNullOrEmpty(config.Audience))
+        AnsiConsole.MarkupLineInterpolated($"  [blue]audience[/]              {config.Audience}");
+    AnsiConsole.MarkupLineInterpolated($"  [blue]url[/]                   {authorizeUrl}");
+    AnsiConsole.WriteLine();
+
     if (AnsiConsole.Confirm("Open browser for Tesla authorization?"))
     {
-        AnsiConsole.MarkupLine("[yellow]Opening browser...[/]");
         OpenBrowser(authorizeUrl);
     }
     else
     {
         AnsiConsole.MarkupLine("[yellow]Open this URL manually:[/]");
-        AnsiConsole.WriteLine(authorizeUrl);
     }
 
     var callback = await AnsiConsole.Status()
@@ -229,15 +233,6 @@ static string EnvOrConfig(string key, string current)
 {
     var env = Environment.GetEnvironmentVariable(key);
     return !string.IsNullOrEmpty(env) ? env : current;
-}
-
-static int FindAvailablePort()
-{
-    using var listener = new TcpListener(IPAddress.Loopback, 0);
-    listener.Start();
-    var port = ((IPEndPoint)listener.LocalEndpoint).Port;
-    listener.Stop();
-    return port;
 }
 
 static void OpenBrowser(string url)
