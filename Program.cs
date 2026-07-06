@@ -47,6 +47,7 @@ Console.CancelKeyPress += (_, e) =>
     e.Cancel = true;
     shutdownServer?.Dispose();
     AnsiConsole.MarkupLine("\n[yellow]Interrupted. Exiting.[/]");
+    Environment.Exit(0);
 };
 
 try
