@@ -88,11 +88,31 @@ try
         ? "tesla://auth/callback"
         : config.RedirectUri.Replace("{port}", port.ToString());
 
-    var verifier = Pkce.GenerateCodeVerifier();
-    var challenge = Pkce.ComputeCodeChallenge(verifier);
-    var state = Pkce.GenerateState();
-
     var oauthClient = new OAuthClient();
+    MyteslamateSession? myteslamateSession = null;
+
+    string verifier, challenge, state;
+
+    if (mode == ApiMode.OwnerApi)
+    {
+        AnsiConsole.WriteLine();
+        myteslamateSession = await AnsiConsole.Status()
+            .Spinner(Spinner.Known.Dots)
+            .SpinnerStyle(Style.Parse("yellow"))
+            .StartAsync("Preparing myteslamate session...", async _ =>
+                await oauthClient.PrepareMyteslamateSessionAsync());
+
+        verifier = myteslamateSession.CodeVerifier;
+        challenge = myteslamateSession.CodeChallenge;
+        state = myteslamateSession.State;
+    }
+    else
+    {
+        verifier = Pkce.GenerateCodeVerifier();
+        challenge = Pkce.ComputeCodeChallenge(verifier);
+        state = Pkce.GenerateState();
+    }
+
     var authorizeUrl = oauthClient.BuildAuthorizeUrl(
         clientId, redirectUri, challenge, state, scopes, audience);
 
@@ -205,7 +225,7 @@ try
             .Spinner(Spinner.Known.Dots)
             .SpinnerStyle(Style.Parse("yellow"))
             .StartAsync("Exchanging tokens...", async _ =>
-                await oauthClient.ExchangeViaMyteslamateAsync(verifier, challenge, state, pastedUrl));
+                await oauthClient.ExchangeViaMyteslamateAsync(myteslamateSession!, pastedUrl));
     }
 
     tokens.Display();

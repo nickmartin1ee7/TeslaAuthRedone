@@ -120,15 +120,42 @@ public class OAuthClient
         };
     }
 
+    public async Task<MyteslamateSession> PrepareMyteslamateSessionAsync()
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get,
+            "https://www.myteslamate.com/tesla-token/");
+        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("text/html"));
+
+        var response = await _http.SendAsync(request);
+        var html = await response.Content.ReadAsStringAsync();
+
+        var codeVerifier = ExtractHiddenValue(html, "code_verifier");
+        var codeChallenge = ExtractHiddenValue(html, "code_challenge");
+        var state = ExtractHiddenValue(html, "state");
+        var cookieValues = new List<string>();
+        foreach (var header in response.Headers.TryGetValues("Set-Cookie", out var cookies) ? cookies : [])
+        {
+            var firstEq = header.IndexOf('=');
+            if (firstEq < 0) continue;
+            var name = header[..firstEq];
+            var rest = header[(firstEq + 1)..];
+            var value = rest.Split(';')[0];
+            cookieValues.Add($"{name}={value}");
+        }
+        var cookie = string.Join("; ", cookieValues);
+
+        return new MyteslamateSession(cookie, codeVerifier, codeChallenge, state);
+    }
+
     public async Task<TokenResult> ExchangeViaMyteslamateAsync(
-        string codeVerifier, string codeChallenge, string state, string webUrl)
+        MyteslamateSession session, string webUrl)
     {
         var formData = new Dictionary<string, string>
         {
             ["go"] = "login",
-            ["code_verifier"] = codeVerifier,
-            ["code_challenge"] = codeChallenge,
-            ["state"] = state,
+            ["code_verifier"] = session.CodeVerifier,
+            ["code_challenge"] = session.CodeChallenge,
+            ["state"] = session.State,
             ["weburl"] = webUrl
         };
 
@@ -142,10 +169,20 @@ public class OAuthClient
         request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/xml", 0.9));
         request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("*/*", 0.8));
         request.Headers.Referrer = new Uri("https://www.myteslamate.com/tesla-token/");
+        request.Headers.TryAddWithoutValidation("User-Agent",
+            "Mozilla/5.0 (X11; Linux x86_64; rv:152.0) Gecko/20100101 Firefox/152.0");
+
+        if (!string.IsNullOrEmpty(session.Cookie))
+            request.Headers.TryAddWithoutValidation("Cookie", session.Cookie);
 
         var response = await _http.SendAsync(request);
-
         var html = await response.Content.ReadAsStringAsync();
+
+        var errorMatch = Regex.Match(html,
+            @"<p[^>]*class=""[^""]*has-accent-color[^""]*""[^>]*>\s*(.*?)\s*</p>",
+            RegexOptions.Singleline);
+        if (errorMatch.Success)
+            throw new InvalidOperationException($"Token exchange failed: {errorMatch.Groups[1].Value}");
 
         if (html.Contains("Invalid Grant"))
             throw new InvalidOperationException("Token exchange failed: invalid grant. The auth code may have expired.");
@@ -162,6 +199,15 @@ public class OAuthClient
             RefreshToken = refreshToken,
             ExpiresIn = GetExpiresInFromJwt(accessToken)
         };
+    }
+
+    private static string ExtractHiddenValue(string html, string name)
+    {
+        var pattern = $"<input[^>]*name=\"{name}\"[^>]*value=\"([^\"]+)\"";
+        var match = Regex.Match(html, pattern);
+        return match.Success
+            ? match.Groups[1].Value
+            : throw new InvalidOperationException($"Could not extract hidden field '{name}' from myteslamate page.");
     }
 
     private static string ExtractHtmlPreContent(string html, string label)
@@ -226,3 +272,5 @@ public class OAuthClient
         public string? ErrorDescription { get; init; }
     }
 }
+
+public record MyteslamateSession(string Cookie, string CodeVerifier, string CodeChallenge, string State);
