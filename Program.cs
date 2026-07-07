@@ -84,7 +84,9 @@ try
         audience = null;
     }
 
-    var redirectUri = config.RedirectUri.Replace("{port}", port.ToString());
+    var redirectUri = mode == ApiMode.OwnerApi
+        ? "tesla://auth/callback"
+        : config.RedirectUri.Replace("{port}", port.ToString());
 
     var verifier = Pkce.GenerateCodeVerifier();
     var challenge = Pkce.ComputeCodeChallenge(verifier);
@@ -94,9 +96,12 @@ try
     var authorizeUrl = oauthClient.BuildAuthorizeUrl(
         clientId, redirectUri, challenge, state, scopes, audience);
 
-    using var callbackServer = new CallbackServer(port);
+    if (mode == ApiMode.OwnerApi)
+        authorizeUrl += "&locale=en-US&prompt=login";
+
+    using var callbackServer = mode == ApiMode.FleetApi ? new CallbackServer(port) : null;
     shutdownServer = callbackServer;
-    var serverTask = callbackServer.StartAsync();
+    var serverTask = callbackServer?.StartAsync();
 
     AnsiConsole.WriteLine();
     AnsiConsole.MarkupLine("[bold]Authorization request:[/]");
@@ -121,51 +126,87 @@ try
         AnsiConsole.MarkupLine("[yellow]Open this URL manually:[/]");
     }
 
-    var callback = await AnsiConsole.Status()
-        .Spinner(Spinner.Known.Dots)
-        .SpinnerStyle(Style.Parse("yellow"))
-        .StartAsync("Waiting for authorization...", async _ => await serverTask);
+    TokenResult? tokens = null;
 
-    shutdownServer = null;
-
-    if (callback.IsError)
+    if (mode == ApiMode.FleetApi)
     {
-        if (callback.ErrorMessage?.Contains("timed out") == true)
+        var callback = await AnsiConsole.Status()
+            .Spinner(Spinner.Known.Dots)
+            .SpinnerStyle(Style.Parse("yellow"))
+            .StartAsync("Waiting for authorization...", async _ => await serverTask!);
+
+        shutdownServer = null;
+
+        if (callback.IsError)
         {
-            AnsiConsole.MarkupLine("[yellow]Callback server timed out.[/]");
-            AnsiConsole.MarkupLine("[yellow]Paste the authorization code from the URL manually:[/]");
-
-            var code = AnsiConsole.Prompt(
-                new TextPrompt<string>("Authorization code:")
-                    .PromptStyle(new Style(Color.Yellow)));
-
-            var query = System.Web.HttpUtility.ParseQueryString(code);
-            callback = new CallbackResult
+            if (callback.ErrorMessage?.Contains("timed out") == true)
             {
-                Code = query["code"] ?? code,
-                State = query["state"] ?? state,
-                Issuer = "",
-                IsError = false
-            };
+                AnsiConsole.MarkupLine("[yellow]Callback server timed out.[/]");
+                AnsiConsole.MarkupLine("[yellow]Paste the authorization code from the URL manually:[/]");
+
+                var code = AnsiConsole.Prompt(
+                    new TextPrompt<string>("Authorization code:")
+                        .PromptStyle(new Style(Color.Yellow)));
+
+                var query = System.Web.HttpUtility.ParseQueryString(code);
+                callback = new CallbackResult
+                {
+                    Code = query["code"] ?? code,
+                    State = query["state"] ?? state,
+                    Issuer = "",
+                    IsError = false
+                };
+            }
+            else
+            {
+                AnsiConsole.MarkupLineInterpolated($"[red]Authorization failed: {callback.ErrorMessage}[/]");
+                return 1;
+            }
         }
-        else
+
+        if (callback.State != state)
         {
-            AnsiConsole.MarkupLineInterpolated($"[red]Authorization failed: {callback.ErrorMessage}[/]");
+            AnsiConsole.MarkupLine("[red]CSRF state mismatch! Possible CSRF attack.[/]");
             return 1;
         }
-    }
 
-    if (callback.State != state)
+        AnsiConsole.MarkupLine("[green]Authorization successful! Exchanging code for tokens...[/]");
+
+        tokens = await oauthClient.ExchangeCodeAsync(
+            clientId, clientSecret, callback.Code,
+            verifier, redirectUri, audience, callback.Issuer);
+    }
+    else
     {
-        AnsiConsole.MarkupLine("[red]CSRF state mismatch! Possible CSRF attack.[/]");
-        return 1;
+        AnsiConsole.WriteLine();
+        var pastedUrl = AnsiConsole.Prompt(
+            new TextPrompt<string>("Paste the redirect URL from the Tesla page [grey](the tesla://auth/callback?code=... URL)[/]:"));
+
+        var uri = new Uri(pastedUrl);
+        var query = HttpUtility.ParseQueryString(uri.Query);
+        var code = query["code"];
+        var pastedState = query["state"];
+
+        if (string.IsNullOrEmpty(code))
+        {
+            AnsiConsole.MarkupLine("[red]No authorization code found in the pasted URL.[/]");
+            return 1;
+        }
+
+        if (pastedState != state)
+        {
+            AnsiConsole.MarkupLine("[red]CSRF state mismatch! Possible CSRF attack.[/]");
+            return 1;
+        }
+
+        AnsiConsole.MarkupLine("[green]Authorization successful! Exchanging code for tokens via myteslamate.com...[/]");
+
+        tokens = await AnsiConsole.Status()
+            .Spinner(Spinner.Known.Dots)
+            .SpinnerStyle(Style.Parse("yellow"))
+            .StartAsync("Exchanging tokens...", async _ =>
+                await oauthClient.ExchangeViaMyteslamateAsync(verifier, challenge, state, pastedUrl));
     }
-
-    AnsiConsole.MarkupLine("[green]Authorization successful! Exchanging code for tokens...[/]");
-
-    var tokens = await oauthClient.ExchangeCodeAsync(
-        clientId, clientSecret, callback.Code,
-        verifier, redirectUri, audience, callback.Issuer);
 
     tokens.Display();
     AnsiConsole.WriteLine();

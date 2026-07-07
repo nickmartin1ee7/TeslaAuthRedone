@@ -1,7 +1,9 @@
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
 using System.Web;
 
 namespace TeslaAuthRedone.Auth;
@@ -116,6 +118,88 @@ public class OAuthClient
             RefreshToken = result.RefreshToken,
             ExpiresIn = TimeSpan.FromSeconds(result.ExpiresIn)
         };
+    }
+
+    public async Task<TokenResult> ExchangeViaMyteslamateAsync(
+        string codeVerifier, string codeChallenge, string state, string webUrl)
+    {
+        var formData = new Dictionary<string, string>
+        {
+            ["go"] = "login",
+            ["code_verifier"] = codeVerifier,
+            ["code_challenge"] = codeChallenge,
+            ["state"] = state,
+            ["weburl"] = webUrl
+        };
+
+        using var request = new HttpRequestMessage(HttpMethod.Post,
+            "https://www.myteslamate.com/tesla-token/")
+        {
+            Content = new FormUrlEncodedContent(formData)
+        };
+        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("text/html"));
+        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/xhtml+xml"));
+        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/xml", 0.9));
+        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("*/*", 0.8));
+        request.Headers.Referrer = new Uri("https://www.myteslamate.com/tesla-token/");
+
+        var response = await _http.SendAsync(request);
+
+        var html = await response.Content.ReadAsStringAsync();
+
+        if (html.Contains("Invalid Grant"))
+            throw new InvalidOperationException("Token exchange failed: invalid grant. The auth code may have expired.");
+
+        if (!html.Contains("Here are your tokens"))
+            throw new InvalidOperationException("Token exchange failed: unexpected response from myteslamate proxy.");
+
+        var accessToken = ExtractHtmlPreContent(html, "Access token:");
+        var refreshToken = ExtractHtmlPreContent(html, "Refresh token:");
+
+        return new TokenResult
+        {
+            AccessToken = accessToken,
+            RefreshToken = refreshToken,
+            ExpiresIn = GetExpiresInFromJwt(accessToken)
+        };
+    }
+
+    private static string ExtractHtmlPreContent(string html, string label)
+    {
+        var pattern = $"<p>{Regex.Escape(label)}</p>\\s*<pre>(.+?)</pre>";
+        var match = Regex.Match(html, pattern, RegexOptions.Singleline);
+        return match.Success
+            ? match.Groups[1].Value
+            : throw new InvalidOperationException($"Could not extract '{label}' from myteslamate response.");
+    }
+
+    private static HTime GetExpiresInFromJwt(string jwt)
+    {
+        var parts = jwt.Split('.');
+        if (parts.Length < 2)
+            return TimeSpan.FromHours(8);
+
+        var payload = parts[1];
+        var padLen = payload.Length % 4;
+        var padded = padLen switch
+        {
+            2 => payload + "==",
+            3 => payload + "=",
+            _ => payload
+        };
+
+        var bytes = Convert.FromBase64String(padded);
+        var json = Encoding.UTF8.GetString(bytes);
+        var doc = JsonDocument.Parse(json);
+
+        if (!doc.RootElement.TryGetProperty("exp", out var expProp))
+            return TimeSpan.FromHours(8);
+
+        var exp = expProp.GetInt64();
+        var expiry = DateTimeOffset.FromUnixTimeSeconds(exp);
+        var remaining = expiry - DateTimeOffset.UtcNow;
+
+        return remaining > TimeSpan.Zero ? remaining : TimeSpan.FromHours(8);
     }
 
     private record TokenExchangeResponse
