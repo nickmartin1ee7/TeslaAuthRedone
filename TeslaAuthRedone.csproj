@@ -6,7 +6,6 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <RootNamespace>TeslaAuthRedone</RootNamespace>
-    <UserSecretsId>7ae60b3c-a472-4e90-babe-9fa2786d7eb1</UserSecretsId>
   </PropertyGroup>
 
   <ItemGroup>
