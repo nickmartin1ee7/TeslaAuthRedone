@@ -199,9 +199,11 @@ try
     else
     {
         AnsiConsole.WriteLine();
-        var pastedUrl = AnsiConsole.Prompt(
-            new TextPrompt<string>("Paste the redirect URL from the Tesla page [grey](the tesla://auth/callback?code=... URL)[/]:"));
+        AnsiConsole.MarkupLine("[grey]Hint: After authenticating, look for the \"Having issues? Click here to try again\" link on the Tesla page — it contains the full redirect URL starting with [underline]tesla://auth/callback?code=...[/][/]");
 
+        var pastedUrl = AnsiConsole.Prompt(
+
+            new TextPrompt<string>("Paste the redirect URL from the Tesla page [grey](the tesla://auth/callback?code=... URL)[/]:"));
         var uri = new Uri(pastedUrl);
         var query = HttpUtility.ParseQueryString(uri.Query);
         var code = query["code"];

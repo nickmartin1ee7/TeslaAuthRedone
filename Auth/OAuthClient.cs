@@ -1,3 +1,4 @@
+using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text;
@@ -159,36 +160,37 @@ public class OAuthClient
             ["weburl"] = webUrl
         };
 
-        using var request = new HttpRequestMessage(HttpMethod.Post,
-            "https://www.myteslamate.com/tesla-token/")
+        var url = "https://www.myteslamate.com/tesla-token/";
+
+        using var handler = new HttpClientHandler
         {
-            Content = new FormUrlEncodedContent(formData)
+            AllowAutoRedirect = false,
+            CookieContainer = new CookieContainer(),
         };
-        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("text/html"));
-        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/xhtml+xml"));
-        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/xml", 0.9));
-        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("*/*", 0.8));
-        request.Headers.Referrer = new Uri("https://www.myteslamate.com/tesla-token/");
-        request.Headers.TryAddWithoutValidation("User-Agent",
-            "Mozilla/5.0 (X11; Linux x86_64; rv:152.0) Gecko/20100101 Firefox/152.0");
+        using var http = new HttpClient(handler, disposeHandler: false)
+        {
+            Timeout = TimeSpan.FromSeconds(30),
+        };
 
-        if (!string.IsNullOrEmpty(session.Cookie))
-            request.Headers.TryAddWithoutValidation("Cookie", session.Cookie);
+        var response = await http.SendAsync(BuildMyteslamatePost(url, formData));
+        if (response.StatusCode == HttpStatusCode.RedirectKeepVerb)
+            response = await http.SendAsync(BuildMyteslamatePost(url, formData));
 
-        var response = await _http.SendAsync(request);
         var html = await response.Content.ReadAsStringAsync();
 
-        var errorMatch = Regex.Match(html,
-            @"<p[^>]*class=""[^""]*has-accent-color[^""]*""[^>]*>\s*(.*?)\s*</p>",
-            RegexOptions.Singleline);
-        if (errorMatch.Success)
-            throw new InvalidOperationException($"Token exchange failed: {errorMatch.Groups[1].Value}");
-
-        if (html.Contains("Invalid Grant"))
-            throw new InvalidOperationException("Token exchange failed: invalid grant. The auth code may have expired.");
-
         if (!html.Contains("Here are your tokens"))
+        {
+            var errorMatch = Regex.Match(html,
+                @"<p[^>]*class=""[^""]*has-accent-color[^""]*""[^>]*>\s*(.*?)\s*</p>",
+                RegexOptions.Singleline);
+            if (errorMatch.Success)
+                throw new InvalidOperationException($"Token exchange failed: {errorMatch.Groups[1].Value}");
+
+            if (html.Contains("Invalid Grant"))
+                throw new InvalidOperationException("Token exchange failed: invalid grant. The auth code may have expired.");
+
             throw new InvalidOperationException("Token exchange failed: unexpected response from myteslamate proxy.");
+        }
 
         var accessToken = ExtractHtmlPreContent(html, "Access token:");
         var refreshToken = ExtractHtmlPreContent(html, "Refresh token:");
@@ -199,6 +201,24 @@ public class OAuthClient
             RefreshToken = refreshToken,
             ExpiresIn = GetExpiresInFromJwt(accessToken)
         };
+    }
+
+    private static HttpRequestMessage BuildMyteslamatePost(string url, Dictionary<string, string> formData)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Post, url)
+        {
+            Content = new FormUrlEncodedContent(formData)
+        };
+        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("text/html"));
+        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/xhtml+xml"));
+        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/xml", 0.9));
+        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("*/*", 0.8));
+        request.Headers.TryAddWithoutValidation("Accept-Language", "en-US,en;q=0.5");
+        request.Headers.TryAddWithoutValidation("Origin", "https://www.myteslamate.com");
+        request.Headers.Referrer = new Uri(url);
+        request.Headers.TryAddWithoutValidation("User-Agent",
+            "Mozilla/5.0 (X11; Linux x86_64; rv:152.0) Gecko/20100101 Firefox/152.0");
+        return request;
     }
 
     private static string ExtractHiddenValue(string html, string name)
