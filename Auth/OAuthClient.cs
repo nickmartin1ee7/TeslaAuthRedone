@@ -53,11 +53,11 @@ public class OAuthClient
 
     public async Task<TokenResult> ExchangeCodeAsync(
         string clientId,
-        string clientSecret,
+        string? clientSecret,
         string code,
         string codeVerifier,
         string redirectUri,
-        string audience,
+        string? audience,
         string issuer)
     {
         var tokenUrl = issuer switch
@@ -70,12 +70,16 @@ public class OAuthClient
         {
             ["grant_type"] = "authorization_code",
             ["client_id"] = clientId,
-            ["client_secret"] = clientSecret,
             ["code"] = code,
             ["code_verifier"] = codeVerifier,
             ["redirect_uri"] = redirectUri,
-            ["audience"] = audience
         };
+
+        if (!string.IsNullOrEmpty(clientSecret))
+            body["client_secret"] = clientSecret;
+
+        if (!string.IsNullOrEmpty(audience))
+            body["audience"] = audience;
 
         var response = await _http.PostAsync(tokenUrl, new FormUrlEncodedContent(body));
 

@@ -50,21 +50,40 @@ Console.CancelKeyPress += (_, e) =>
 
 try
 {
-    var config = LoadConfig(configPath);
+    var mode = SelectMode();
+    var config = LoadConfig(configPath, mode);
 
     if (debug)
     {
         AnsiConsole.MarkupLineInterpolated($"[dim]Debug: client_id={config.ClientId}[/]");
         AnsiConsole.MarkupLineInterpolated($"[dim]Debug: audience={config.Audience}[/]");
         AnsiConsole.MarkupLineInterpolated($"[dim]Debug: scopes={config.Scopes}[/]");
+        AnsiConsole.MarkupLineInterpolated($"[dim]Debug: mode={mode}[/]");
     }
 
     AnsiConsole.Write(new FigletText("TeslaAuthRedone").Centered().Color(Color.Blue));
     AnsiConsole.Write(new Rule().Centered());
-    AnsiConsole.MarkupLine("[grey]Securely generate Tesla Fleet API tokens[/]");
+    var header = mode == ApiMode.OwnerApi
+        ? "[grey]Securely generate Tesla Owner API tokens[/]"
+        : "[grey]Securely generate Tesla Fleet API tokens[/]";
+    AnsiConsole.MarkupLine(header);
     AnsiConsole.WriteLine();
 
     var port = 40000;
+
+    var clientId = config.ClientId;
+    var clientSecret = config.ClientSecret;
+    var scopes = config.Scopes;
+    var audience = config.Audience;
+
+    if (mode == ApiMode.OwnerApi)
+    {
+        clientId = "ownerapi";
+        clientSecret = null;
+        scopes = "openid email offline_access";
+        audience = null;
+    }
+
     var redirectUri = config.RedirectUri.Replace("{port}", port.ToString());
 
     var verifier = Pkce.GenerateCodeVerifier();
@@ -73,7 +92,7 @@ try
 
     var oauthClient = new OAuthClient();
     var authorizeUrl = oauthClient.BuildAuthorizeUrl(
-        config.ClientId, redirectUri, challenge, state, config.Scopes, config.Audience);
+        clientId, redirectUri, challenge, state, scopes, audience);
 
     using var callbackServer = new CallbackServer(port);
     shutdownServer = callbackServer;
@@ -81,15 +100,15 @@ try
 
     AnsiConsole.WriteLine();
     AnsiConsole.MarkupLine("[bold]Authorization request:[/]");
-    AnsiConsole.MarkupLineInterpolated($"  [blue]client_id[/]              {config.ClientId}");
+    AnsiConsole.MarkupLineInterpolated($"  [blue]client_id[/]              {clientId}");
     AnsiConsole.MarkupLineInterpolated($"  [blue]redirect_uri[/]           {redirectUri}");
     AnsiConsole.MarkupLineInterpolated($"  [blue]response_type[/]          code");
     AnsiConsole.MarkupLineInterpolated($"  [blue]code_challenge_method[/]  S256");
     AnsiConsole.MarkupLineInterpolated($"  [blue]code_challenge[/]         {challenge[..30]}...");
-    AnsiConsole.MarkupLineInterpolated($"  [blue]scope[/]                 {config.Scopes}");
+    AnsiConsole.MarkupLineInterpolated($"  [blue]scope[/]                 {scopes}");
     AnsiConsole.MarkupLineInterpolated($"  [blue]state[/]                 {state}");
-    if (!string.IsNullOrEmpty(config.Audience))
-        AnsiConsole.MarkupLineInterpolated($"  [blue]audience[/]              {config.Audience}");
+    if (!string.IsNullOrEmpty(audience))
+        AnsiConsole.MarkupLineInterpolated($"  [blue]audience[/]              {audience}");
     AnsiConsole.MarkupLineInterpolated($"  [blue]url[/]                   {authorizeUrl}");
     AnsiConsole.WriteLine();
 
@@ -145,8 +164,8 @@ try
     AnsiConsole.MarkupLine("[green]Authorization successful! Exchanging code for tokens...[/]");
 
     var tokens = await oauthClient.ExchangeCodeAsync(
-        config.ClientId, config.ClientSecret, callback.Code,
-        verifier, redirectUri, config.Audience, callback.Issuer);
+        clientId, clientSecret, callback.Code,
+        verifier, redirectUri, audience, callback.Issuer);
 
     tokens.Display();
     AnsiConsole.WriteLine();
@@ -182,7 +201,23 @@ catch (Exception ex)
     return 1;
 }
 
-static AppConfig LoadConfig(string path)
+static ApiMode SelectMode()
+{
+    AnsiConsole.WriteLine();
+    return AnsiConsole.Prompt(
+        new SelectionPrompt<ApiMode>()
+            .Title("Select [green]API mode[/]:")
+            .PageSize(3)
+            .AddChoices(ApiMode.FleetApi, ApiMode.OwnerApi)
+            .UseConverter(m => m switch
+            {
+                ApiMode.FleetApi => "Fleet API  (vehicle commands, telemetry, Partner Auth)",
+                ApiMode.OwnerApi => "Owner API  (legacy owner-api, SSO tokens)",
+                _ => ""
+            }));
+}
+
+static AppConfig LoadConfig(string path, ApiMode mode)
 {
     AppConfig config;
 
@@ -209,6 +244,9 @@ static AppConfig LoadConfig(string path)
     config.ClientSecret = EnvOrConfig("TESLA_CLIENT_SECRET", config.ClientSecret);
     config.Audience = EnvOrConfig("TESLA_AUDIENCE", config.Audience);
     config.Scopes = EnvOrConfig("TESLA_SCOPES", config.Scopes);
+
+    if (mode == ApiMode.OwnerApi)
+        return config;
 
     if (string.IsNullOrEmpty(config.ClientId))
     {
@@ -270,3 +308,5 @@ internal record AppConfigFile
 {
     public AppConfig? Tesla { get; init; }
 }
+
+enum ApiMode { FleetApi, OwnerApi }
